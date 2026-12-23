@@ -1,0 +1,3 @@
+#!/bin/bash
+# Launcher: runs the detector with its own Python environment.
+exec "$HOME/.venvs/frown-detector/bin/python" "$(dirname "$0")/frown_detector.py" "$@"

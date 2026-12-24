@@ -1,7 +1,7 @@
 """Small picture pop-up in the top-right corner: popup.py IMAGE TITLE DETAIL [SECONDS]
 
 Runs as its own short-lived process. It never takes focus and shows over full-screen apps.
-Clicking it closes it and opens the detector window (peek), which shows the latest catch.
+The X closes it. Clicking anywhere else closes it and opens the detector window (peek), which shows the latest catch.
 """
 import subprocess
 import sys
@@ -20,19 +20,39 @@ from Foundation import NSDate, NSDefaultRunLoopMode
 
 RAISE = Path.home() / ".frown-detector" / "raise-peek"  # watched by peek
 W, IMAGE_H, TEXT_H, MARGIN = 260, 195, 54, 14
+CLOSE = 24  # size of the X
+
+
+class CloseMark(NSView):
+    def drawRect_(self, _):
+        NSColor.colorWithWhite_alpha_(0, 0.6).setFill()
+        NSBezierPath.bezierPathWithOvalInRect_(self.bounds()).fill()
+        NSColor.whiteColor().setStroke()
+        cross, a, b = NSBezierPath.bezierPath(), CLOSE * 0.33, CLOSE * 0.67
+        for start, end in (((a, a), (b, b)), ((a, b), (b, a))):
+            cross.moveToPoint_(start)
+            cross.lineToPoint_(end)
+        cross.setLineWidth_(2)
+        cross.stroke()
 
 
 class Card(NSView):
-    clicked = False
+    clicked = False    # open the detector
+    dismissed = False  # just close
 
     def acceptsFirstMouse_(self, _):
         return True  # react to the first click even though another app is in front
 
     def hitTest_(self, _):
-        return self  # the whole card is one button
+        return self  # clicks land here, not on the picture or labels
 
-    def mouseDown_(self, _):
-        self.clicked = True
+    def mouseDown_(self, event):
+        at = event.locationInWindow()
+        # a bigger target than the X itself, so a near miss doesn't open the detector
+        if at.x > W - CLOSE - 20 and at.y > IMAGE_H + TEXT_H - CLOSE - 20:
+            self.dismissed = True
+        else:
+            self.clicked = True
 
     def drawRect_(self, _):
         NSColor.colorWithWhite_alpha_(0.1, 1).setFill()
@@ -58,13 +78,15 @@ def build(image, title, detail):
     card.addSubview_(picture)
     card.addSubview_(label(title, 27, 14, True, 1))
     card.addSubview_(label(detail, 8, 12, False, 0.75))
+    card.addSubview_(CloseMark.alloc().initWithFrame_(
+        NSMakeRect(W - CLOSE - 8, IMAGE_H + TEXT_H - CLOSE - 8, CLOSE, CLOSE)))
     return card
 
 
 def wait(app, seconds, card):
     """Handle events for a while; returns early if the card is clicked."""
     end = NSDate.dateWithTimeIntervalSinceNow_(seconds)
-    while not card.clicked:
+    while not (card.clicked or card.dismissed):
         event = app.nextEventMatchingMask_untilDate_inMode_dequeue_(NSAnyEventMask, end, NSDefaultRunLoopMode, True)
         if event is None:
             return
@@ -137,7 +159,7 @@ def show(image, title, detail, seconds=6.0):
     app.finishLaunching()
     wait(app, seconds, card)
     for step in range(9, -1, -1):  # fade out; still clickable
-        if card.clicked:
+        if card.clicked or card.dismissed:
             break
         panel.setAlphaValue_(step / 10)
         wait(app, 0.03, card)

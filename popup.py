@@ -1,23 +1,35 @@
-"""Small picture pop-up in the top-right corner: popup.py IMAGE TITLE DETAIL [SECONDS]
+"""Small picture pop-up in the top-right corner: popup.py IMAGE TITLE DETAIL [SECONDS] [PHOTO]
 
-Runs as its own short-lived process. It never takes focus, lets clicks through, and shows
-over full-screen apps.
+Runs as its own short-lived process. It never takes focus and shows over full-screen apps.
+Clicking it opens PHOTO full size and closes the pop-up.
 """
+import subprocess
 import sys
 
 from AppKit import (
-    NSApplication, NSApplicationActivationPolicyAccessory, NSBackingStoreBuffered, NSBezierPath,
+    NSAnyEventMask, NSApplication, NSApplicationActivationPolicyAccessory, NSBackingStoreBuffered, NSBezierPath,
     NSColor, NSFont, NSImage, NSImageView, NSMakeRect, NSPanel, NSScreen, NSStatusWindowLevel,
     NSTextField, NSView, NSWindowCollectionBehaviorCanJoinAllSpaces,
     NSWindowCollectionBehaviorFullScreenAuxiliary, NSWindowCollectionBehaviorStationary,
     NSWindowStyleMaskBorderless, NSWindowStyleMaskNonactivatingPanel,
 )
-from Foundation import NSDate, NSRunLoop
+from Foundation import NSDate, NSDefaultRunLoopMode
 
 W, IMAGE_H, TEXT_H, MARGIN = 260, 195, 54, 14
 
 
 class Card(NSView):
+    clicked = False
+
+    def acceptsFirstMouse_(self, _):
+        return True  # react to the first click even though another app is in front
+
+    def hitTest_(self, _):
+        return self  # the whole card is one button
+
+    def mouseDown_(self, _):
+        self.clicked = True
+
     def drawRect_(self, _):
         NSColor.colorWithWhite_alpha_(0.1, 1).setFill()
         NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(self.bounds(), 14, 14).fill()
@@ -45,7 +57,21 @@ def build(image, title, detail):
     return card
 
 
-def show(image, title, detail, seconds=3.0):
+def wait(app, seconds, card):
+    """Handle events for a while; returns early if the card is clicked."""
+    end = NSDate.dateWithTimeIntervalSinceNow_(seconds)
+    while not card.clicked:
+        event = app.nextEventMatchingMask_untilDate_inMode_dequeue_(NSAnyEventMask, end, NSDefaultRunLoopMode, True)
+        if event is None:
+            return
+        app.sendEvent_(event)
+
+
+def open_photo(photo):
+    subprocess.Popen(["open", photo])
+
+
+def show(image, title, detail, seconds=6.0, photo=None):
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)  # no Dock icon, no focus
     screens = NSScreen.screens()
@@ -61,19 +87,25 @@ def show(image, title, detail, seconds=3.0):
     panel.setCollectionBehavior_(NSWindowCollectionBehaviorCanJoinAllSpaces
                                  | NSWindowCollectionBehaviorFullScreenAuxiliary
                                  | NSWindowCollectionBehaviorStationary)
-    panel.setIgnoresMouseEvents_(True)
     panel.setHidesOnDeactivate_(False)
     panel.setOpaque_(False)
     panel.setBackgroundColor_(NSColor.clearColor())
     panel.setHasShadow_(True)
-    panel.setContentView_(build(image, title, detail))
+    card = build(image, title, detail)
+    panel.setContentView_(card)
     panel.orderFrontRegardless()
     app.finishLaunching()
-    NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(seconds))
-    for step in range(9, -1, -1):  # fade out
+    wait(app, seconds, card)
+    for step in range(9, -1, -1):  # fade out; still clickable
+        if card.clicked:
+            break
         panel.setAlphaValue_(step / 10)
-        NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(0.03))
+        wait(app, 0.03, card)
+    panel.orderOut_(None)
+    if card.clicked and photo:
+        open_photo(photo)
 
 
 if __name__ == "__main__":
-    show(sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4]) if len(sys.argv) > 4 else 3.0)
+    show(sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4]) if len(sys.argv) > 4 else 6.0,
+         sys.argv[5] if len(sys.argv) > 5 else None)

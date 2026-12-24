@@ -316,11 +316,11 @@ def face_crop(frame, box):
     return cv2.flip(frame, 1)
 
 
-def show_popup(frame, box, title, detail, seconds):
-    """Picture of the frown in the top-right corner for a few seconds (popup.py)."""
+def show_popup(frame, box, title, detail, seconds, photo):
+    """Picture of the frown in the top-right corner for a few seconds; a click opens photo (popup.py)."""
     cv2.imwrite(str(POPUP_IMAGE), face_crop(frame, box))
     subprocess.Popen([sys.executable, str(Path(__file__).resolve().parent / "popup.py"),
-                      str(POPUP_IMAGE), title, detail, str(seconds)],
+                      str(POPUP_IMAGE), title, detail, str(seconds), str(photo)],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -387,9 +387,11 @@ def add_label(cal, cls, recent):
 
 def save_catch(frame):
     CATCHES.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(CATCHES / f"{datetime.now():%Y-%m-%d_%H-%M-%S}.jpg"), frame)
+    path = CATCHES / f"{datetime.now():%Y-%m-%d_%H-%M-%S}.jpg"
+    cv2.imwrite(str(path), frame)
     for old in sorted(CATCHES.glob("*.jpg"))[:-CATCHES_KEEP]:
         old.unlink()
+    return path
 
 
 def catch_time(path):
@@ -590,7 +592,7 @@ def cmd_run(args):
                 if not args.peek and held >= args.hold:
                     caught, remind = not snapped, now - last_alert >= args.cooldown
                     if caught:
-                        save_catch(best_frame)
+                        catch_path = save_catch(best_frame)
                         snapped = True
                     if remind:
                         last_alert = now
@@ -598,7 +600,7 @@ def cmd_run(args):
                     count = catch_summary()[2]
                     if args.popup > 0 and popup_on() and (caught or remind):
                         show_popup(best_frame, best_box, "Relax your brow",
-                                   f"Frown strength {best_score:.0%}, {count} today", args.popup)
+                                   f"Frown strength {best_score:.0%}, {count} today", args.popup, catch_path)
                     elif remind:
                         notify(f"Relax your brow ({count} today)")
             elif frown_since is not None:
@@ -843,7 +845,7 @@ def main():
     r.add_argument("--threshold", type=float, default=0.5, help="score that counts as frowning (0-1, default 0.5)")
     r.add_argument("--hold", type=float, default=5, help="seconds of frowning before an alert (default 5)")
     r.add_argument("--cooldown", type=float, default=180, help="minimum seconds between alert sounds (default 180)")
-    r.add_argument("--popup", type=float, default=3, help="seconds to show the picture pop-up; 0 for a plain notification (default 3)")
+    r.add_argument("--popup", type=float, default=6, help="seconds to show the picture pop-up; 0 for a plain notification (default 6)")
     r.add_argument("--fps", type=float, default=5, help="frames checked per second (default 5)")
     r.set_defaults(func=cmd_run, peek=False)
 

@@ -3,7 +3,7 @@
 A small macOS tool that watches your webcam and gives you a gentle nudge when you hold a frown for a few seconds, so you can relax your face.
 
 - **Private:** everything runs on your Mac and no images are sent anywhere. The only images kept are snapshots of caught frowns, in `~/.frown-detector/catches/` (the last 300).
-- **Quick look:** each time it catches a frown, a close-up of your face pops up in the top-right corner for 3 seconds. It doesn't take focus or block clicks.
+- **Quick look:** each time it catches a frown, a close-up of your face pops up in the top-right corner for 6 seconds. Click it to open the photo full size. It doesn't take focus from what you're doing.
 - **Live preview:** see your score, look back at what it caught, and mark mistakes as "Not a frown".
 - **Stats page:** frowns per day, by hour, and per hour watched.
 - **Camera off when you're away:** it lets go of the camera when the screen locks or sleeps, or nobody's there.
@@ -61,7 +61,7 @@ To turn it off, remove `start-frown.command` from Login Items, or run:
 - `--threshold 0.5`: score that counts as frowning. 0 is your relaxed face and 1 is your calibrated frown. Lower it to catch lighter frowns.
 - `--hold 5`: how many seconds a frown must last before an alert.
 - `--cooldown 180`: minimum gap between alert sounds, in seconds. The pop-up appears for every caught frown.
-- `--popup 3`: seconds the pop-up stays.
+- `--popup 6`: seconds the pop-up stays.
 - `--fps 5`: frames checked per second. Lower it to save battery.
 
 ## How it works

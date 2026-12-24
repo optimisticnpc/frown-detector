@@ -20,6 +20,7 @@ import argparse
 import csv
 import ctypes
 import json
+import signal
 import subprocess
 import sys
 import time
@@ -316,11 +317,11 @@ def face_crop(frame, box):
     return cv2.flip(frame, 1)
 
 
-def show_popup(frame, box, title, detail, seconds, photo):
-    """Picture of the frown in the top-right corner for a few seconds; a click opens photo (popup.py)."""
+def show_popup(frame, box, title, detail, seconds):
+    """Picture of the frown in the top-right corner for a few seconds; a click opens peek (popup.py)."""
     cv2.imwrite(str(POPUP_IMAGE), face_crop(frame, box))
     subprocess.Popen([sys.executable, str(Path(__file__).resolve().parent / "popup.py"),
-                      str(POPUP_IMAGE), title, detail, str(seconds), str(photo)],
+                      str(POPUP_IMAGE), title, detail, str(seconds)],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -387,11 +388,9 @@ def add_label(cal, cls, recent):
 
 def save_catch(frame):
     CATCHES.mkdir(parents=True, exist_ok=True)
-    path = CATCHES / f"{datetime.now():%Y-%m-%d_%H-%M-%S}.jpg"
-    cv2.imwrite(str(path), frame)
+    cv2.imwrite(str(CATCHES / f"{datetime.now():%Y-%m-%d_%H-%M-%S}.jpg"), frame)
     for old in sorted(CATCHES.glob("*.jpg"))[:-CATCHES_KEEP]:
         old.unlink()
-    return path
 
 
 def catch_time(path):
@@ -495,10 +494,16 @@ def cmd_held():
 
 
 def bring_to_front():
-    """Started from a background Terminal, the preview opens behind other windows: raise it."""
+    """Raise the preview, which otherwise opens (or stays) behind other windows or in the Dock."""
     try:
         from AppKit import NSApplication
-        NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
+        app = NSApplication.sharedApplication()
+        for window in app.windows():
+            if window.isMiniaturized():
+                window.deminiaturize_(None)
+            if window.title() == WINDOW:
+                window.orderFrontRegardless()
+        app.activateIgnoringOtherApps_(True)
     except Exception:
         pass
 
@@ -533,6 +538,9 @@ def cmd_run(args):
     window_ready = False
     clicks = []                          # mouse clicks in the preview, consumed each frame
     close_requested = []                 # set by Cmd+W / Cmd+Q
+    raise_requested = []                 # set when the pop-up is clicked
+    if args.peek:
+        signal.signal(signal.SIGUSR1, lambda *_: raise_requested.append(True))
     recent = deque(maxlen=max(5, int(args.fps * 2)))  # last ~2 s of features, for the label buttons
     cal_mtime, last_cal_check = cal_stamp(), time.monotonic()
     snapped = False                      # snapshot taken for the current frown episode
@@ -592,7 +600,7 @@ def cmd_run(args):
                 if not args.peek and held >= args.hold:
                     caught, remind = not snapped, now - last_alert >= args.cooldown
                     if caught:
-                        catch_path = save_catch(best_frame)
+                        save_catch(best_frame)
                         snapped = True
                     if remind:
                         last_alert = now
@@ -600,7 +608,7 @@ def cmd_run(args):
                     count = catch_summary()[2]
                     if args.popup > 0 and popup_on() and (caught or remind):
                         show_popup(best_frame, best_box, "Relax your brow",
-                                   f"Frown strength {best_score:.0%}, {count} today", args.popup, catch_path)
+                                   f"Frown strength {best_score:.0%}, {count} today", args.popup)
                     elif remind:
                         notify(f"Relax your brow ({count} today)")
             elif frown_since is not None:
@@ -691,6 +699,10 @@ def cmd_run(args):
                 if not window_ready:
                     bring_to_front()
                     window_ready = True
+                if raise_requested:
+                    raise_requested.clear()
+                    bring_to_front()
+                    shown, last_thumb_check = None, -1e9  # show the newest catch
                 key = cv2.waitKey(1) & 0xFF
                 if key == ord("q") or close_requested or (key in (ord("w"), ord("W")) and cmd_held()):
                     print("Closed.")

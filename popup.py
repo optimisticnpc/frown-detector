@@ -1,17 +1,22 @@
-"""Small picture pop-up in the top-right corner: popup.py IMAGE TITLE DETAIL [SECONDS] [PHOTO]
+"""Small picture pop-up in the top-right corner: popup.py IMAGE TITLE DETAIL [SECONDS]
 
 Runs as its own short-lived process. It never takes focus and shows over full-screen apps.
-Clicking it opens PHOTO full size and closes the pop-up.
+Clicking it closes it and opens the detector window (peek), which shows the latest catch.
 """
+import os
+import signal
 import subprocess
 import sys
+import time
+from pathlib import Path
 
 from AppKit import (
-    NSAnyEventMask, NSApplication, NSApplicationActivationPolicyAccessory, NSBackingStoreBuffered, NSBezierPath,
-    NSColor, NSFont, NSImage, NSImageView, NSMakeRect, NSPanel, NSScreen, NSStatusWindowLevel,
+    NSAnyEventMask, NSApplication, NSApplicationActivateIgnoringOtherApps,
+    NSApplicationActivationPolicyAccessory, NSBackingStoreBuffered, NSBezierPath, NSColor, NSFont,
+    NSImage, NSImageView, NSMakeRect, NSPanel, NSRunningApplication, NSScreen, NSStatusWindowLevel,
     NSTextField, NSView, NSWindowCollectionBehaviorCanJoinAllSpaces,
     NSWindowCollectionBehaviorFullScreenAuxiliary, NSWindowCollectionBehaviorStationary,
-    NSWindowStyleMaskBorderless, NSWindowStyleMaskNonactivatingPanel,
+    NSWindowStyleMaskBorderless,
 )
 from Foundation import NSDate, NSDefaultRunLoopMode
 
@@ -67,11 +72,47 @@ def wait(app, seconds, card):
         app.sendEvent_(event)
 
 
-def open_photo(photo):
-    subprocess.Popen(["open", photo])
+def peek_pid():
+    out = subprocess.run(["pgrep", "-f", "frown_detector[.]py peek"], capture_output=True, text=True).stdout.split()
+    return int(out[0]) if out else None
 
 
-def show(image, title, detail, seconds=6.0, photo=None):
+def open_detector():
+    """Raise the peek window if there is one, else start it, and hand it the focus.
+
+    Started from here, peek inherits the background detector's camera permission. macOS only lets
+    the active app pass focus on, so this process becomes active first, then yields to peek.
+    """
+    me = NSApplication.sharedApplication()
+    me.activateIgnoringOtherApps_(True)
+    pid = peek_pid()
+    if pid:
+        os.kill(pid, signal.SIGUSR1)  # peek shows its window and the newest catch
+    else:
+        pid = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve().parent / "frown_detector.py"), "peek"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True).pid
+    end = time.monotonic() + 12  # starting up takes a few seconds
+    while time.monotonic() < end:
+        peek = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        if peek and peek.isFinishedLaunching():
+            if peek.isActive():
+                return
+            if me.respondsToSelector_("yieldActivationToApplication:"):
+                me.yieldActivationToApplication_(peek)
+            peek.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
+        pump(me, 0.2)
+
+
+def pump(app, seconds):
+    end = NSDate.dateWithTimeIntervalSinceNow_(seconds)
+    while (event := app.nextEventMatchingMask_untilDate_inMode_dequeue_(
+            NSAnyEventMask, end, NSDefaultRunLoopMode, True)) is not None:
+        app.sendEvent_(event)
+
+
+def show(image, title, detail, seconds=6.0):
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)  # no Dock icon, no focus
     screens = NSScreen.screens()
@@ -82,7 +123,7 @@ def show(image, title, detail, seconds=6.0, photo=None):
     y = area.origin.y + area.size.height - IMAGE_H - TEXT_H - MARGIN
     panel = NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
         NSMakeRect(x, y, W, IMAGE_H + TEXT_H),
-        NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel, NSBackingStoreBuffered, False)
+        NSWindowStyleMaskBorderless, NSBackingStoreBuffered, False)
     panel.setLevel_(NSStatusWindowLevel)
     panel.setCollectionBehavior_(NSWindowCollectionBehaviorCanJoinAllSpaces
                                  | NSWindowCollectionBehaviorFullScreenAuxiliary
@@ -102,10 +143,9 @@ def show(image, title, detail, seconds=6.0, photo=None):
         panel.setAlphaValue_(step / 10)
         wait(app, 0.03, card)
     panel.orderOut_(None)
-    if card.clicked and photo:
-        open_photo(photo)
+    if card.clicked:
+        open_detector()
 
 
 if __name__ == "__main__":
-    show(sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4]) if len(sys.argv) > 4 else 6.0,
-         sys.argv[5] if len(sys.argv) > 5 else None)
+    show(sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4]) if len(sys.argv) > 4 else 6.0)

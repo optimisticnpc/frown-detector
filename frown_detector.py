@@ -12,6 +12,7 @@ Commands:
   peek               live preview: score, browse catches, mark 'Not a frown'; Cmd+W to close
   last               open the most recent caught-frown snapshot
   stats [--text]     open the stats page (or print a plain table)
+  popup on|off       switch the picture pop-up on or off (also a button in peek)
   test-image PATH    print the signals for one photo
 """
 
@@ -45,6 +46,7 @@ CALIBRATION = STATE_DIR / "calibration.json"
 LOG = STATE_DIR / "episodes.csv"
 WATCH = STATE_DIR / "watch.json"        # seconds per hour with your brows in view
 STATS_PAGE = STATE_DIR / "stats.html"
+SETTINGS = STATE_DIR / "settings.json"  # {"popup": true}
 POPUP_IMAGE = STATE_DIR / "popup.jpg"   # last pop-up picture, overwritten each time
 
 # Face mesh landmark ids
@@ -276,6 +278,18 @@ def score(lines, cal):
 
 
 # ---------- alerts ----------
+
+def popup_on():
+    """The pop-up setting, on unless switched off. Read at each catch, so changes apply straight away."""
+    try:
+        return bool(json.loads(SETTINGS.read_text()).get("popup", True))
+    except (OSError, ValueError):
+        return True
+
+
+def set_popup(on):
+    SETTINGS.write_text(json.dumps({"popup": on}))
+
 
 def play_sound():
     subprocess.Popen(["afplay", SOUND], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -524,6 +538,7 @@ def cmd_run(args):
     thumb, thumb_info, last_thumb_check = None, ("No catches yet", ""), -1e9
     shown = None                         # catch on display; None = follow the newest
     shown_path, undo_path = None, None   # what the catch buttons act on
+    popup_setting = popup_on()           # shown on the peek button
     best_score, best_frame, best_box = -1.0, None, None  # clearest frame of the current frown
     watch, last_seen, last_watch_save = load_watch(), None, time.monotonic()
 
@@ -581,9 +596,9 @@ def cmd_run(args):
                         last_alert = now
                         play_sound()
                     count = catch_summary()[2]
-                    if args.popup > 0 and (caught or remind):
+                    if args.popup > 0 and popup_on() and (caught or remind):
                         show_popup(best_frame, best_box, "Relax your brow",
-                                   f"Frown {best_score:.2f}, caught {count} today", args.popup)
+                                   f"Frown strength {best_score:.0%}, {count} today", args.popup)
                     elif remind:
                         notify(f"Relax your brow ({count} today)")
             elif frown_since is not None:
@@ -611,6 +626,7 @@ def cmd_run(args):
                 # catches: thumbnail top-right, refreshed every 5 s or after a click
                 if tick - last_thumb_check > 5:
                     last_thumb_check = tick
+                    popup_setting = popup_on()
                     files = list_catches()
                     if shown not in files:
                         shown = None
@@ -641,9 +657,11 @@ def cmd_run(args):
 
                 # label buttons, bottom-left: click while relaxed / while frowning
                 buttons = {"relaxed": (20, h - 75, 240, h - 20), "frown": (260, h - 75, 480, h - 20),
-                           "stats": (500, h - 75, 620, h - 20)}
+                           "stats": (500, h - 75, 620, h - 20), "popup": (640, h - 75, 860, h - 20)}
                 specs = [("relaxed", "I'm relaxed", (60, 160, 60)), ("frown", "I'm frowning", (50, 50, 200)),
-                         ("stats", "Stats", (150, 100, 30))]
+                         ("stats", "Stats", (150, 100, 30)),
+                         ("popup", "Pop-up: on" if popup_setting else "Pop-up: off",
+                          (150, 100, 30) if popup_setting else (90, 90, 90))]
                 bw = w // 4
                 if shown_path:  # under the catch photo: older / newer / not a frown
                     buttons["older"] = (x0, y, x0 + bw // 6, y + 45)
@@ -659,7 +677,7 @@ def cmd_run(args):
                     cv2.rectangle(frame, (x1, y1), (x2, y2), col, -1)
                     cv2.rectangle(frame, (x1, y1), (x2, y2), (255, 255, 255), 2)
                     draw_text(frame, text, (x1 + 14, y2 - 15), 0.75)
-                draw_text(frame, "click the catch photo to see it full size  |  Cmd+W = close", (640, h - 38), 0.6)
+                draw_text(frame, "click the catch photo to see it full size  |  Cmd+W = close", (880, h - 38), 0.6)
                 if time.monotonic() < message_until:
                     draw_text(frame, message, (20, h - 95), 0.7, (0, 255, 255))
 
@@ -685,6 +703,12 @@ def cmd_run(args):
                         open_catches()
                 if cls == "stats":
                     open_stats()
+                elif cls == "popup":
+                    popup_setting = not popup_setting
+                    set_popup(popup_setting)
+                    message = ("Pop-up on: shows a close-up when a frown is caught" if popup_setting
+                               else "Pop-up off: plain notifications instead")
+                    message_until = time.monotonic() + 3
                 elif cls in ("older", "newer") and shown_path:
                     files = list_catches()
                     if shown_path in files:
@@ -834,6 +858,10 @@ def main():
     s.set_defaults(func=cmd_stats)
 
     sub.add_parser("last", help="open the most recent caught-frown snapshot").set_defaults(func=cmd_last)
+
+    o = sub.add_parser("popup", help="switch the picture pop-up on or off")
+    o.add_argument("state", choices=["on", "off"])
+    o.set_defaults(func=lambda a: (set_popup(a.state == "on"), print(f"Pop-up {a.state}.")))
 
     t = sub.add_parser("test-image")
     t.add_argument("path")

@@ -33,6 +33,7 @@ cd frown-detector
 To check your score any time, double-click `peek-frown.command`, or type "peek-frown" in Spotlight. It opens a window that comes to the front. Close it with **Cmd+W**, **q** or the red button, not by minimising: a minimised OpenCV window can't be brought back on macOS. Reopen it from the app. Peek doesn't alert or log, so the background detector's counts stay accurate.
 
 In peek:
+- **Pop-up: on/off** switches the close-up pop-up. Its "frown strength" is where you are between your relaxed face (0%) and a clear frown (100%); 50% counts as frowning. Peek shows the same number as 0 to 1.
 - The picture is mirrored, like a video call. Saved photos aren't, so they look flipped next to it when opened full size.
 - The top right shows the last caught frown and today's count. **<** and **>** step through older and newer catches. Click the photo to see them full size in Preview.
 - **Not a frown** takes the catch on display out of the count and `frown stats`, and moves the photo to `~/.frown-detector/not-frowns/`. **Undo** puts the last one back. Marking corrects the record; it doesn't retrain the detector.
@@ -50,7 +51,7 @@ The camera (and its green light) switches off when the screen sleeps or locks, o
 
 Add `start-frown.command` in System Settings > General > Login Items. At login, Terminal opens a window, waits 10 seconds, then runs `./frown run`. Close that window or press Ctrl+C to stop it for the session. It runs through Terminal and not as a background launchd job because Terminal holds the camera permission. A background process can't get one.
 
-The pop-up replaces macOS notifications. It ignores Do Not Disturb, and people may see it while you share your screen. With `--popup 0` you get a plain notification instead, listed under **Script Editor** in System Settings > Notifications.
+The pop-up replaces macOS notifications. It ignores Do Not Disturb, and people may see it while you share your screen. Switch it off with the **Pop-up** button in peek or `./frown popup off`; it applies straight away. You then get a plain notification instead, listed under **Script Editor** in System Settings > Notifications.
 
 To turn it off, remove `start-frown.command` from Login Items, or run:
 `osascript -e 'tell application "System Events" to delete login item "start-frown.command"'`
@@ -60,7 +61,7 @@ To turn it off, remove `start-frown.command` from Login Items, or run:
 - `--threshold 0.5`: score that counts as frowning. 0 is your relaxed face and 1 is your calibrated frown. Lower it to catch lighter frowns.
 - `--hold 5`: how many seconds a frown must last before an alert.
 - `--cooldown 180`: minimum gap between alert sounds, in seconds. The pop-up appears for every caught frown.
-- `--popup 3`: seconds the pop-up stays. 0 turns it off.
+- `--popup 3`: seconds the pop-up stays.
 - `--fps 5`: frames checked per second. Lower it to save battery.
 
 ## How it works

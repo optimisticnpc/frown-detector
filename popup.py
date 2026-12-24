@@ -3,8 +3,6 @@
 Runs as its own short-lived process. It never takes focus and shows over full-screen apps.
 Clicking it closes it and opens the detector window (peek), which shows the latest catch.
 """
-import os
-import signal
 import subprocess
 import sys
 import time
@@ -20,6 +18,7 @@ from AppKit import (
 )
 from Foundation import NSDate, NSDefaultRunLoopMode
 
+RAISE = Path.home() / ".frown-detector" / "raise-peek"  # watched by peek
 W, IMAGE_H, TEXT_H, MARGIN = 260, 195, 54, 14
 
 
@@ -87,7 +86,7 @@ def open_detector():
     me.activateIgnoringOtherApps_(True)
     pid = peek_pid()
     if pid:
-        os.kill(pid, signal.SIGUSR1)  # peek shows its window and the newest catch
+        RAISE.touch()  # peek shows its window and the newest catch
     else:
         pid = subprocess.Popen(
             [sys.executable, str(Path(__file__).resolve().parent / "frown_detector.py"), "peek"],

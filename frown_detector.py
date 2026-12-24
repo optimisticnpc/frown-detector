@@ -20,7 +20,6 @@ import argparse
 import csv
 import ctypes
 import json
-import signal
 import subprocess
 import sys
 import time
@@ -48,6 +47,7 @@ LOG = STATE_DIR / "episodes.csv"
 WATCH = STATE_DIR / "watch.json"        # seconds per hour with your brows in view
 STATS_PAGE = STATE_DIR / "stats.html"
 SETTINGS = STATE_DIR / "settings.json"  # {"popup": true}
+RAISE = STATE_DIR / "raise-peek"  # touched by popup.py when the pop-up is clicked
 POPUP_IMAGE = STATE_DIR / "popup.jpg"   # last pop-up picture, overwritten each time
 
 # Face mesh landmark ids
@@ -493,19 +493,46 @@ def cmd_held():
         return False
 
 
-def bring_to_front():
-    """Raise the preview, which otherwise opens (or stays) behind other windows or in the Dock."""
-    try:
-        from AppKit import NSApplication
-        app = NSApplication.sharedApplication()
-        for window in app.windows():
+def raise_stamp():
+    return RAISE.stat().st_mtime_ns if RAISE.exists() else 0
+
+
+FRONT_SECONDS = 10
+
+
+def set_window_level(level):
+    from AppKit import NSApplication
+    app = NSApplication.sharedApplication()
+    for window in app.windows():
+        if window.title() == WINDOW:
             if window.isMiniaturized():
                 window.deminiaturize_(None)
-            if window.title() == WINDOW:
+            window.setLevel_(level)
+            if level:
                 window.orderFrontRegardless()
-        app.activateIgnoringOtherApps_(True)
-    except Exception:
-        pass
+    return app
+
+
+def bring_to_front():
+    """Raise the preview. macOS keeps a background app's window behind the one in use, so float
+    it above everything for a moment; settle_window puts it back to normal."""
+    try:
+        set_window_level(3).activateIgnoringOtherApps_(True)  # 3 = floating
+    except Exception as e:
+        print(f"Couldn't raise the window: {e}")
+    return time.monotonic()
+
+
+def settle_window(raised_at):
+    """Stop floating after a few seconds. Returns the new raised_at. Doesn't go by isActive(): macOS
+    can report focus as granted and then take it back, which would drop the window straight away."""
+    if time.monotonic() - raised_at <= FRONT_SECONDS:
+        return raised_at
+    try:
+        set_window_level(0)
+    except Exception as e:
+        print(f"Couldn't settle the window: {e}")
+    return None
 
 
 def draw_text(img, text, org, scale=0.7, color=(255, 255, 255)):
@@ -538,9 +565,9 @@ def cmd_run(args):
     window_ready = False
     clicks = []                          # mouse clicks in the preview, consumed each frame
     close_requested = []                 # set by Cmd+W / Cmd+Q
-    raise_requested = []                 # set when the pop-up is clicked
-    if args.peek:
-        signal.signal(signal.SIGUSR1, lambda *_: raise_requested.append(True))
+    raised_at = None                     # when the window was floated to the front
+    # a file, not a signal: signals don't reach Python once the camera is open
+    last_raise = raise_stamp()
     recent = deque(maxlen=max(5, int(args.fps * 2)))  # last ~2 s of features, for the label buttons
     cal_mtime, last_cal_check = cal_stamp(), time.monotonic()
     snapped = False                      # snapshot taken for the current frown episode
@@ -697,13 +724,15 @@ def cmd_run(args):
                     install_cmd_w(close_requested)
                 cv2.imshow(WINDOW, frame)
                 if not window_ready:
-                    bring_to_front()
+                    raised_at = bring_to_front()
                     window_ready = True
-                if raise_requested:
-                    raise_requested.clear()
-                    bring_to_front()
+                if raise_stamp() != last_raise:
+                    last_raise = raise_stamp()
+                    raised_at = bring_to_front()
                     shown, last_thumb_check = None, -1e9  # show the newest catch
                 key = cv2.waitKey(1) & 0xFF
+                if raised_at:
+                    raised_at = settle_window(raised_at)
                 if key == ord("q") or close_requested or (key in (ord("w"), ord("W")) and cmd_held()):
                     print("Closed.")
                     break

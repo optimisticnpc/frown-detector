@@ -3,6 +3,7 @@
 A small macOS tool that watches your webcam and gives you a gentle nudge when you hold a frown for a few seconds, so you can relax your face.
 
 - **Private:** everything runs on your Mac and no images are sent anywhere. The only images kept are snapshots of caught frowns, in `~/.frown-detector/catches/` (the last 300).
+- **Quick look:** each time it catches a frown, a close-up of your face pops up in the top-right corner for 3 seconds. It doesn't take focus or block clicks.
 - **Live preview:** see your score, look back at what it caught, and mark mistakes as "Not a frown".
 - **Stats page:** frowns per day, by hour, and per hour watched.
 - **Camera off when you're away:** it lets go of the camera when the screen locks or sleeps, or nobody's there.
@@ -49,7 +50,7 @@ The camera (and its green light) switches off when the screen sleeps or locks, o
 
 Add `start-frown.command` in System Settings > General > Login Items. At login, Terminal opens a window, waits 10 seconds, then runs `./frown run`. Close that window or press Ctrl+C to stop it for the session. It runs through Terminal and not as a background launchd job because Terminal holds the camera permission. A background process can't get one.
 
-Notifications show up under **Script Editor** in System Settings > Notifications. Turn on Allow notifications there.
+The pop-up replaces macOS notifications. It ignores Do Not Disturb, and people may see it while you share your screen. With `--popup 0` you get a plain notification instead, listed under **Script Editor** in System Settings > Notifications.
 
 To turn it off, remove `start-frown.command` from Login Items, or run:
 `osascript -e 'tell application "System Events" to delete login item "start-frown.command"'`
@@ -58,7 +59,8 @@ To turn it off, remove `start-frown.command` from Login Items, or run:
 
 - `--threshold 0.5`: score that counts as frowning. 0 is your relaxed face and 1 is your calibrated frown. Lower it to catch lighter frowns.
 - `--hold 5`: how many seconds a frown must last before an alert.
-- `--cooldown 180`: minimum gap between alerts, in seconds.
+- `--cooldown 180`: minimum gap between alert sounds, in seconds. The pop-up appears for every caught frown.
+- `--popup 3`: seconds the pop-up stays. 0 turns it off.
 - `--fps 5`: frames checked per second. Lower it to save battery.
 
 ## How it works

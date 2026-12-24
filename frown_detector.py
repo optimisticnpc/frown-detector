@@ -45,6 +45,7 @@ CALIBRATION = STATE_DIR / "calibration.json"
 LOG = STATE_DIR / "episodes.csv"
 WATCH = STATE_DIR / "watch.json"        # seconds per hour with your brows in view
 STATS_PAGE = STATE_DIR / "stats.html"
+POPUP_IMAGE = STATE_DIR / "popup.jpg"   # last pop-up picture, overwritten each time
 
 # Face mesh landmark ids
 INNER_BROW_R, INNER_BROW_L = 55, 285
@@ -186,6 +187,7 @@ class Camera:
             )
         self.last_ok = self.last_face = time.monotonic()
         self.paused, self.next_check = False, 0.0
+        self.face_box = None  # (x1, y1, x2, y2) in pixels, from the last frame
         self.notice = ""  # why there's no picture, shown in peek
         self.landmarker = make_landmarker(RunningMode.IMAGE)
 
@@ -218,8 +220,12 @@ class Camera:
         self.notice = ""
         self.last_ok = time.monotonic()
         result = self.landmarker.detect(to_mp_image(frame))
+        self.face_box = None
         if result.face_landmarks:
             self.last_face = self.last_ok
+            h, w = frame.shape[:2]
+            xs, ys = [p.x * w for p in result.face_landmarks[0]], [p.y * h for p in result.face_landmarks[0]]
+            self.face_box = (min(xs), min(ys), max(xs), max(ys))
         return frame, features(result, frame)
 
     def check_away(self):
@@ -271,13 +277,37 @@ def score(lines, cal):
 
 # ---------- alerts ----------
 
-def alert(message):
+def play_sound():
     subprocess.Popen(["afplay", SOUND], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def notify(message):
     subprocess.Popen(
         ["osascript", "-e", f'display notification "{message}" with title "Frown detector"'],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+
+
+def face_crop(frame, box):
+    """Mirrored 4:3 close-up around the face, or the whole frame if the face wasn't located."""
+    h, w = frame.shape[:2]
+    if box:
+        x1, y1, x2, y2 = box
+        ch = min(h, w * 3 / 4, max((y2 - y1) * 1.5, (x2 - x1) * 1.3))
+        cw = ch * 4 / 3
+        x = int(max(0, min(w - cw, (x1 + x2) / 2 - cw / 2)))
+        y = int(max(0, min(h - ch, (y1 + y2) / 2 - ch / 2)))
+        frame = frame[y:y + int(ch), x:x + int(cw)]
+    return cv2.flip(frame, 1)
+
+
+def show_popup(frame, box, title, detail, seconds):
+    """Picture of the frown in the top-right corner for a few seconds (popup.py)."""
+    cv2.imwrite(str(POPUP_IMAGE), face_crop(frame, box))
+    subprocess.Popen([sys.executable, str(Path(__file__).resolve().parent / "popup.py"),
+                      str(POPUP_IMAGE), title, detail, str(seconds)],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 # ---------- commands ----------
@@ -484,7 +514,6 @@ def cmd_run(args):
     episode_start = None    # wall-clock start, for logging
     peak = 0.0
     last_alert = -1e9
-    alerts_today, today = 0, datetime.now().date()
     window_ready = False
     clicks = []                          # mouse clicks in the preview, consumed each frame
     close_requested = []                 # set by Cmd+W / Cmd+Q
@@ -495,7 +524,7 @@ def cmd_run(args):
     thumb, thumb_info, last_thumb_check = None, ("No catches yet", ""), -1e9
     shown = None                         # catch on display; None = follow the newest
     shown_path, undo_path = None, None   # what the catch buttons act on
-    best_score, best_frame = -1.0, None  # clearest frame of the current frown
+    best_score, best_frame, best_box = -1.0, None, None  # clearest frame of the current frown
     watch, last_seen, last_watch_save = load_watch(), None, time.monotonic()
 
     if args.peek:
@@ -538,20 +567,25 @@ def cmd_run(args):
             if frowning:
                 if frown_since is None:
                     frown_since, episode_start, peak, snapped = now, datetime.now(), smoothed, False
-                    best_score, best_frame = -1.0, frame.copy()
+                    best_score, best_frame, best_box = -1.0, frame.copy(), None
                 peak = max(peak, smoothed)
                 held = now - frown_since
                 if not snapped and feat is not None and raw > best_score:
-                    best_score, best_frame = raw, frame.copy()  # before any overlay is drawn
-                if not args.peek and held >= args.hold and not snapped:
-                    save_catch(best_frame)
-                    snapped = True
-                if not args.peek and held >= args.hold and now - last_alert >= args.cooldown:
-                    if datetime.now().date() != today:
-                        alerts_today, today = 0, datetime.now().date()
-                    alerts_today += 1
-                    last_alert = now
-                    alert(f"Relax your brow ({alerts_today} today)")
+                    best_score, best_frame, best_box = raw, frame.copy(), cam.face_box  # before any overlay is drawn
+                if not args.peek and held >= args.hold:
+                    caught, remind = not snapped, now - last_alert >= args.cooldown
+                    if caught:
+                        save_catch(best_frame)
+                        snapped = True
+                    if remind:
+                        last_alert = now
+                        play_sound()
+                    count = catch_summary()[2]
+                    if args.popup > 0 and (caught or remind):
+                        show_popup(best_frame, best_box, "Relax your brow",
+                                   f"Frown {best_score:.2f}, caught {count} today", args.popup)
+                    elif remind:
+                        notify(f"Relax your brow ({count} today)")
             elif frown_since is not None:
                 if snapped:
                     log_episode(episode_start, datetime.now(), peak)
@@ -784,7 +818,8 @@ def main():
     r.add_argument("--show", action="store_true", help="preview window with live score")
     r.add_argument("--threshold", type=float, default=0.5, help="score that counts as frowning (0-1, default 0.5)")
     r.add_argument("--hold", type=float, default=5, help="seconds of frowning before an alert (default 5)")
-    r.add_argument("--cooldown", type=float, default=180, help="minimum seconds between alerts (default 180)")
+    r.add_argument("--cooldown", type=float, default=180, help="minimum seconds between alert sounds (default 180)")
+    r.add_argument("--popup", type=float, default=3, help="seconds to show the picture pop-up; 0 for a plain notification (default 3)")
     r.add_argument("--fps", type=float, default=5, help="frames checked per second (default 5)")
     r.set_defaults(func=cmd_run, peek=False)
 

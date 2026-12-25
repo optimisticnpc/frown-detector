@@ -1,7 +1,7 @@
 """Small picture pop-up in the top-right corner: popup.py IMAGE TITLE DETAIL [SECONDS]
 
 Runs as its own short-lived process. It never takes focus and shows over full-screen apps.
-The X closes it. Clicking anywhere else closes it and opens the detector window (peek), which shows the latest catch.
+The X, or a click elsewhere on the screen, closes it. Clicking the card closes it and opens the detector window (peek), which shows the latest catch.
 """
 import subprocess
 import sys
@@ -11,7 +11,8 @@ from pathlib import Path
 from AppKit import (
     NSAnyEventMask, NSApplication, NSApplicationActivateIgnoringOtherApps,
     NSApplicationActivationPolicyAccessory, NSBackingStoreBuffered, NSBezierPath, NSColor, NSFont,
-    NSImage, NSImageView, NSMakeRect, NSPanel, NSRunningApplication, NSScreen, NSStatusWindowLevel,
+    NSEvent, NSEventMaskLeftMouseDown, NSEventMaskRightMouseDown,
+    NSEventTypeApplicationDefined, NSImage, NSImageView, NSMakeRect, NSPanel, NSRunningApplication, NSScreen, NSStatusWindowLevel,
     NSTextField, NSView, NSWindowCollectionBehaviorCanJoinAllSpaces,
     NSWindowCollectionBehaviorFullScreenAuxiliary, NSWindowCollectionBehaviorStationary,
     NSWindowStyleMaskBorderless,
@@ -21,6 +22,7 @@ from Foundation import NSDate, NSDefaultRunLoopMode
 RAISE = Path.home() / ".frown-detector" / "raise-peek"  # watched by peek
 W, IMAGE_H, TEXT_H, MARGIN = 260, 195, 54, 14
 CLOSE = 24  # size of the X
+_keep = []
 
 
 class CloseMark(NSView):
@@ -83,6 +85,15 @@ def build(image, title, detail):
     return card
 
 
+def watch_outside_clicks():
+    """A list that gains the time of every click made in another app."""
+    clicks = []
+    monitor = NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(
+        NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown, lambda _: clicks.append(time.monotonic()))
+    _keep.append(monitor)
+    return clicks
+
+
 def wait(app, seconds, card):
     """Handle events for a while; returns early if the card is clicked."""
     end = NSDate.dateWithTimeIntervalSinceNow_(seconds)
@@ -102,10 +113,12 @@ def open_detector():
     """Raise the peek window if there is one, else start it, and hand it the focus.
 
     Started from here, peek inherits the background detector's camera permission. macOS only lets
-    the active app pass focus on, so this process becomes active first, then yields to peek.
+    the active app pass focus on, so this process becomes active first, then yields to peek. It
+    tries only briefly and stops at the first click elsewhere, so it never fights for focus.
     """
     me = NSApplication.sharedApplication()
     me.activateIgnoringOtherApps_(True)
+    outside = watch_outside_clicks()
     pid = peek_pid()
     if pid:
         RAISE.touch()  # peek shows its window and the newest catch
@@ -114,12 +127,13 @@ def open_detector():
             [sys.executable, str(Path(__file__).resolve().parent / "frown_detector.py"), "peek"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             start_new_session=True).pid
-    end = time.monotonic() + 12  # starting up takes a few seconds
-    while time.monotonic() < end:
+    end, tries = time.monotonic() + 12, 0  # starting up takes a few seconds
+    while time.monotonic() < end and tries < 4 and not outside:
         peek = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
         if peek and peek.isFinishedLaunching():
             if peek.isActive():
                 return
+            tries += 1
             if me.respondsToSelector_("yieldActivationToApplication:"):
                 me.yieldActivationToApplication_(peek)
             peek.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
@@ -157,6 +171,17 @@ def show(image, title, detail, seconds=6.0):
     panel.setContentView_(card)
     panel.orderFrontRegardless()
     app.finishLaunching()
+    shown_at = time.monotonic()
+
+    def outside(_):  # clicked in another app: go away, unless that click was already on its way
+        if time.monotonic() - shown_at > 1:
+            card.dismissed = True
+            # wake the event loop so it goes at once
+            app.postEvent_atStart_(NSEvent.otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_(
+                NSEventTypeApplicationDefined, (0, 0), 0, 0, 0, None, 0, 0, 0), False)
+
+    _keep.append(NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(
+        NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown, outside))
     wait(app, seconds, card)
     for step in range(9, -1, -1):  # fade out; still clickable
         if card.clicked or card.dismissed:

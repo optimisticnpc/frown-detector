@@ -523,10 +523,19 @@ def bring_to_front():
     return time.monotonic()
 
 
+def last_click():
+    """When the mouse was last clicked, anywhere on the screen (monotonic time)."""
+    ago = min(CG.CGEventSourceSecondsSinceLastEventType(1, kind) for kind in (1, 3))  # left, right
+    return time.monotonic() - ago
+
+
 def settle_window(raised_at):
-    """Stop floating after a few seconds. Returns the new raised_at. Doesn't go by isActive(): macOS
-    can report focus as granted and then take it back, which would drop the window straight away."""
-    if time.monotonic() - raised_at <= FRONT_SECONDS:
+    """Stop floating at the next click, or after a few seconds. Returns the new
+    raised_at. Doesn't go by isActive(): macOS can report focus as granted and then take it back."""
+    now = time.monotonic()
+    # wait a moment after the click, so the clicked app is in front before this drops behind it
+    clicked_away = raised_at + 0.5 < last_click() < now - 0.2
+    if now - raised_at <= FRONT_SECONDS and not clicked_away:
         return raised_at
     try:
         set_window_level(0)
